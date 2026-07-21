@@ -62,7 +62,6 @@ def upgrade() -> None:
     sa.Column('unique_fi', sa.Text(), nullable=True),
     sa.Column('keep_it', sa.Text(), nullable=True),
     sa.Column('keep_it_fi', sa.Text(), nullable=True),
-    sa.ForeignKeyConstraint(['hankintaID'], ['hankintatiedot.hankintaID'], name='hankinnan_ominaisuudet_ibfk_1'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_hankinnan_ominaisuudet')),
     sa.UniqueConstraint('hankintaID', name=op.f('uq_hankinnan_ominaisuudet_hankintaID'))
     )
