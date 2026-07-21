@@ -217,3 +217,8 @@ async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCre
         return item
     else:
         return await update_item(payload, db, HankinnanOminaisuudetModel, "hankintaID", hankintaID)
+
+@router.post("/{hankintaID}/ominaisuudet", response_model=HankinnanOminaisuudetSchema, status_code=201)
+async def create_one(payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+    invalidate_endpoint_cache("hankintatiedot")
+    return await create_item(payload, db, Model)
