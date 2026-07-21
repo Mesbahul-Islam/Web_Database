@@ -84,3 +84,5 @@ class Hankintatiedot(Base, TimestampMixin):
     puutarhassa_viljelyn_tarkoitus: Mapped[list['PuutarhassaViljelynTarkoitus']] = relationship('PuutarhassaViljelynTarkoitus', back_populates='hankintatiedot')
     # Action
     toimenpide: Mapped[list['Toimenpide']] = relationship('Toimenpide', back_populates='hankintatiedot')
+    # Features
+    hankinnan_ominaisuudet: Mapped[Optional['HankinnanOminaisuudet']] = relationship('HankinnanOminaisuudet', back_populates='hankintatiedot', uselist=False)

@@ -31,6 +31,8 @@ from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoit
 from app.schemas.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitusPage as PuutarhassaViljelynTarkoitusPage
 from app.models.toimenpide import Toimenpide as ToimenpideModel
 from app.schemas.toimenpide import ToimenpidePage as ToimenpidePage
+from app.models.hankinnan_ominaisuudet import HankinnanOminaisuudet as HankinnanOminaisuudetModel
+from app.schemas.hankinnan_ominaisuudet import HankinnanOminaisuudet as HankinnanOminaisuudetSchema, HankinnanOminaisuudetCreate as HankinnanOminaisuudetCreateSchema
 router = APIRouter()
 
 @router.get("/", response_model=SchemaPage)
@@ -193,3 +195,25 @@ def read_toimenpide_by_hankintaID(hankintaID: int, request: Request, page: int =
         page_size=page_size,
         pages=pages,
     )
+
+@router.get("/{hankintaID}/ominaisuudet", response_model=HankinnanOminaisuudetSchema)
+def read_ominaisuudet(hankintaID: int, db: Session = Depends(get_db)):
+    item = db.query(HankinnanOminaisuudetModel).filter(HankinnanOminaisuudetModel.hankintaID == hankintaID).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Not found")
+    return item
+
+@router.put("/{hankintaID}/ominaisuudet", response_model=HankinnanOminaisuudetSchema)
+async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+    invalidate_endpoint_cache("hankintatiedot")
+    item = db.query(HankinnanOminaisuudetModel).filter(HankinnanOminaisuudetModel.hankintaID == hankintaID).first()
+    if not item:
+        payload_dict = payload.model_dump(exclude_unset=True)
+        payload_dict["hankintaID"] = hankintaID
+        item = HankinnanOminaisuudetModel(**payload_dict)
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+        return item
+    else:
+        return await update_item(payload, db, HankinnanOminaisuudetModel, "hankintaID", hankintaID)

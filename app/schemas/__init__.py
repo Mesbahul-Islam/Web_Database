@@ -9,6 +9,7 @@ from .eikaytossalista_lahettaja import *
 from .eikaytossalista_viljelykasvit import *
 from .hankintanumero import *
 from .hankintatiedot import *
+from .hankinnan_ominaisuudet import *
 from .heimo import *
 from .huomioita import *
 from .huomoita import *
