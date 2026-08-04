@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from math import ceil
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
+
 from typing import Annotated
 
 from app.api.query import apply_filters, make_filter_dep
@@ -15,6 +16,8 @@ from app.schemas.hankintatiedot import (
     HankintatiedotCreate as SchemaCreate,
     HankintatiedotPage as SchemaPage,
     HankintatiedotTags,
+    HankintatiedotWithCoordinates,
+    HankintatiedotWithCoordinatesPage,
 )  # hankintatiedot: acquisition_data
 
 from app.models.alkuperaa_koskevat_tiedot import AlkuperaaKoskevatTiedot as AlkuperaaKoskevatTiedotModel
@@ -27,6 +30,8 @@ from app.models.naytetietoja import Naytetietoja as NaytetietojaModel
 from app.schemas.naytetietoja import NaytetietojaPage as NaytetietojaPage
 from app.models.osastopaikka import Osastopaikka as OsastopaikkaModel
 from app.schemas.osastopaikka import OsastopaikkaPage as OsastopaikkaPage
+from app.schemas.sijoituspaikka import Sijoituspaikka as SijoituspaikkaSchema
+
 from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitus as PuutarhassaViljelynTarkoitusModel
 from app.schemas.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitusPage as PuutarhassaViljelynTarkoitusPage
 from app.models.toimenpide import Toimenpide as ToimenpideModel
@@ -57,7 +62,49 @@ def read_all(
         "pages": pages,
     }
 
+@router.get("/coordinates", response_model=HankintatiedotWithCoordinatesPage)
+def read_with_coordinates(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(200, ge=1),
+    db: Session = Depends(get_db),
+):
+    query = apply_filters(db.query(Model), Model, request.query_params, exclude_noload={"osastopaikka"})
+    query = query.options(
+        joinedload(Model.osastopaikka).joinedload(OsastopaikkaModel.sijoituspaikka)
+    )
+
+
+
+    total = query.count()
+    offset = (page - 1) * page_size
+    items = query.offset(offset).limit(page_size).all()
+    pages = ceil(total / page_size) if total else 0
+
+    result_items = []
+    for item in items:
+        coords_list = []
+        if item.osastopaikka:
+            for osasto in item.osastopaikka:
+                if osasto.sijoituspaikka:
+                    for sijoitus in osasto.sijoituspaikka:
+                        if sijoitus.sijoituspaikan_koordinaatit:
+                            coords_list.append(SijoituspaikkaSchema.model_validate(sijoitus))
+        item_dict = HankintatiedotWithCoordinates.model_validate(item).model_dump()
+        item_dict["coordinates"] = coords_list
+        result_items.append(item_dict)
+
+
+    return {
+        "items": result_items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+    }
+
 @router.get("/{hankintaID}", response_model=Schema)  # hankintaID: acquisition id
+
 def read_one(hankintaID: int, db: Session = Depends(get_db)):  # hankintaID: acquisition id
     item = db.query(Model).filter(Model.hankintaID == hankintaID).first()  # hankintaID: acquisition id
     if not item:

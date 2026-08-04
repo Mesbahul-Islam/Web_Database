@@ -1,97 +1,244 @@
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import or_
-from typing import Optional
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from sqlalchemy import text
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
-
-from app.models.hankintatiedot import Hankintatiedot
-from app.models.taksoni import Taksoni
-from app.models.heimo import Heimo
-from app.models.osastopaikka import Osastopaikka
 from app.models.alkuperaa_koskevat_tiedot import AlkuperaaKoskevatTiedot
+from app.models.alkuperainen_kasvupaikka import AlkuperainenKasvupaikka
+from app.models.hankintatiedot import Hankintatiedot
+from app.models.heimo import Heimo
+from app.models.kansainvaliset_sopimukset import KansainvalisetSopimukset
 from app.models.kasvatustietoja import Kasvatustietoja
-from app.models.toimenpide import Toimenpide
-from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitus
-from app.models.naytetietoja import Naytetietoja
+from app.models.kasvin_kayttotarkoitus import KasvinKayttotarkoitus
+from app.models.lahettaja import Lahettaja
+from app.models.lista_haku import ListaHaku
+from app.models.maailman_levinneisyysalue import MaailmanLevinneisyysalue
 from app.models.maaritysmerkinta import Maaritysmerkinta
+from app.models.muunkielinen_nimi import MuunkielinenNimi
+from app.models.naytetieto import Naytetieto
+from app.models.naytetietoja import Naytetietoja
+from app.models.osastopaikka import Osastopaikka
+from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitus
 from app.models.sijoituspaikka import Sijoituspaikka
+from app.models.suomalainen_kasvupaikka import SuomalainenKasvupaikka
+from app.models.suomalainen_levinneisyysalue import SuomalainenLevinneisyysalue
+from app.models.suunniteltu_kasvupaikka import SuunniteltuKasvupaikka
+from app.models.synonyymi import Synonyymi
+from app.models.taksoni import Taksoni
+from app.models.taksonin_lappu import TaksoninLappu
+from app.models.taksonin_viljelytiedot import TaksoninViljelytiedot
 from app.models.tarkastusmerkinta import Tarkastusmerkinta
+from app.models.toimenpide import Toimenpide
+from app.models.viite import Viite
+from app.models.ymparistoindikaattoriluonne import Ymparistoindikaattoriluonne
+from app.schemas.raportit import (
+    ExtendedData,
+    ListHakuResponse,
+    ReferenceItem,
+    ReportItemBase,
+    ReportResponse,
+    SenderItem,
+    SenderReferenceResponse,
+    SqlQuery,
+    SqlReportResponse,
+    TaxonReportItem,
+    TaxonReportResponse,
+    OriginData,
+    DepartmentData,
+    PlacementData,
+    InspectionData,
+    SeedData,
+    ActionData,
+    SampleData,
+    DeterminationData
+)
 
 router = APIRouter()
 
-
-def _append_extended_data(
-    report: str, h, db,
-    extensiveData=False, department=False, originData=False,
-    seedData=False, actions=False, cultivationPurpose=False,
-    sampleData=False, determinationMarks=False,
-    lastInspection=False, allInspections=False
-):
-    if extensiveData:
-        if getattr(h, 'saapumispvm', None): report += f"\tReceived: {h.saapumispvm}\n"
-        if getattr(h, 'millaisena_saatu', None): report += f"\tCondition: {h.millaisena_saatu}\n"
-        if getattr(h, 'lisatiedot', None): report += f"\tNotes: {h.lisatiedot}\n"
+def _get_base_report_query(db: Session, eager_load_extended: bool = False, eager_load_departments: bool = False):
+    query = db.query(Hankintatiedot).join(
+        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
+    ).outerjoin(
+        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
+    )
+    
+    # Base loads
+    query = query.options(
+        joinedload(Hankintatiedot.taksoni).joinedload(Taksoni.heimo)
+    )
+    
+    if eager_load_extended:
+        query = query.options(
+            joinedload(Hankintatiedot.lahettaja),
+            joinedload(Hankintatiedot.taksoni).selectinload(Taksoni.taksonin_viljelytiedot),
+            joinedload(Hankintatiedot.taksoni).selectinload(Taksoni.kansainvaliset_sopimukset),
+            selectinload(Hankintatiedot.alkuperaa_koskevat_tiedot),
+            selectinload(Hankintatiedot.kasvatustietoja),
+            selectinload(Hankintatiedot.toimenpide),
+            selectinload(Hankintatiedot.puutarhassa_viljelyn_tarkoitus),
+            selectinload(Hankintatiedot.naytetietoja),
+            selectinload(Hankintatiedot.maaritysmerkinta)
+        )
         
-    if department:
-        deps = db.query(Osastopaikka).filter(Osastopaikka.hankintaID == h.hankintaID).all()
-        for d in deps:
-            report += f"\tDepartment: {d.osaston_nimi}\n"
-            
-    if originData:
-        orig = db.query(AlkuperaaKoskevatTiedot).filter(AlkuperaaKoskevatTiedot.hankintaID == h.hankintaID).all()
-        for o in orig:
-            items = [x for x in [o.maa, o.alue, o.kasvupaikka] if x]
-            if items: report += f"\tOrigin: {', '.join(items)}\n"
-            
-    if seedData:
-        seeds = db.query(Kasvatustietoja).filter(Kasvatustietoja.hankintaID == h.hankintaID).all()
-        for s in seeds:
-            report += f"\tSeed Bank: {s.siemenpankki}, Seeds Left: {s.siemenia_jaljella}\n"
-            
-    if actions:
-        acts = db.query(Toimenpide).filter(
-            Toimenpide.hankintaID == h.hankintaID,
-            Toimenpide.deleted_at == None
-        ).all()
-        for a in acts:
-            report += f"\tAction: {a.pvm} - {a.toimenpide}\n"
-            
-    if cultivationPurpose:
-        cps = db.query(PuutarhassaViljelynTarkoitus).filter(PuutarhassaViljelynTarkoitus.hankintaID == h.hankintaID).all()
-        for cp in cps:
-            report += f"\tCultivation Purpose: {cp.puutarhassa_viljelyn_tarkoitus}\n"
-            
-    if sampleData:
-        samps = db.query(Naytetietoja).filter(Naytetietoja.hankintaID == h.hankintaID).all()
-        for s in samps:
-            report += f"\tSample: {s.naytteen_tyyppi} at {s.naytteen_sijainti}\n"
-            
-    if determinationMarks:
-        dms = db.query(Maaritysmerkinta).filter(Maaritysmerkinta.hankintaID == h.hankintaID).all()
-        for dm in dms:
-            report += f"\tDetermination: {dm.maarityspvm} by {dm.maarittaja} -> {dm.uusitaksoni}\n"
-            
-    if lastInspection or allInspections:
-        osasto_numeros = [o.osaston_numero for o in db.query(Osastopaikka.osaston_numero).filter(Osastopaikka.hankintaID == h.hankintaID).all()]
-        if osasto_numeros:
-            sijs = db.query(Sijoituspaikka).filter(Sijoituspaikka.osaston_numero.in_(osasto_numeros)).all()
-            for sij in sijs:
-                insps_query = db.query(Tarkastusmerkinta).filter(
-                    Tarkastusmerkinta.sijoituspaikan_nro == sij.sijoituspaikan_nro,
-                    Tarkastusmerkinta.deleted_at == None
-                ).order_by(Tarkastusmerkinta.tarkastuspvm.desc())
+    if eager_load_departments or eager_load_extended:
+        query = query.options(
+            selectinload(Hankintatiedot.osastopaikka).selectinload(Osastopaikka.sijoituspaikka).selectinload(Sijoituspaikka.tarkastusmerkinta)
+        )
+        
+    return query
+
+def _extract_extended_data(h: Hankintatiedot, extensiveData: bool, department: bool, originData: bool,
+                           seedData: bool, actions: bool, cultivationPurpose: bool, sampleData: bool,
+                           determinationMarks: bool, lastInspection: bool = False, allInspections: bool = False) -> Optional[ExtendedData]:
+    if not any([extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks]):
+        return None
+        
+    ext = ExtendedData()
+    has_data = False
+    
+    if extensiveData:
+        ext.saapumispvm = getattr(h, 'saapumispvm', None)
+        ext.millaisena_saatu = getattr(h, 'millaisena_saatu', None)
+        ext.lisatiedot = getattr(h, 'lisatiedot', None)
+        
+        ext.lahettaja_tunnus = h.lahettaja.lahettajan_tunnus_puutarha if h.lahettaja else None
+        ext.lahettaja_nimi = h.lahettaja.lahettajan_nimi if h.lahettaja else None
+        
+        ext.erikoiskokoelma = getattr(h, 'erikoiskokoelma_oma_puutarha', None)
+        ext.materiaalin_arvo = getattr(h, 'materiaalin_arvo', None)
+        ext.lisayshistoria = getattr(h, 'lisayshistoria', None)
+        ext.hankintahistoria = getattr(h, 'hankintahistoria', None)
+        ext.kasvin_huomautuksia = getattr(h, 'kasvin_huomautuksia', None)
+        
+        if h.taksoni:
+            if h.taksoni.taksonin_viljelytiedot:
+                ext.rauhoitus = h.taksoni.taksonin_viljelytiedot[0].rauhoitus if h.taksoni.taksonin_viljelytiedot[0].rauhoitus else None
+            if h.taksoni.kansainvaliset_sopimukset:
+                ext.sopimukset = [s.Sopimuksen_nimi for s in h.taksoni.kansainvaliset_sopimukset if s.Sopimuksen_nimi]
                 
-                if not allInspections:
-                    insps_query = insps_query.limit(1)
-                    
-                for insp in insps_query.all():
-                    report += f"\tInspection: {insp.tarkastuspvm} - Living: {insp.elavia_yksiloita} - Notes: {insp.menestymista_koskevat_havainnot}\n"
-                    
-    return report
+        if any([ext.saapumispvm, ext.millaisena_saatu, ext.lisatiedot, ext.lahettaja_tunnus, ext.lahettaja_nimi, ext.erikoiskokoelma, ext.materiaalin_arvo, ext.lisayshistoria, ext.hankintahistoria, ext.kasvin_huomautuksia, ext.rauhoitus, ext.sopimukset]):
+            has_data = True
+            
+    if department and h.osastopaikka:
+        ext.departments = []
+        for d in h.osastopaikka:
+            dept_data = DepartmentData(
+                name=d.osaston_nimi,
+                notes=d.kasvin_huomautuksia,
+                placements=[]
+            )
+            for p in d.sijoituspaikka:
+                place_data = PlacementData(
+                    name=p.sijoituspaikan_nimi,
+                    coordinates=p.sijoituspaikan_koordinaatit,
+                    status=p.kasvin_status,
+                    date=str(p.sijoituspvm) if p.sijoituspvm else None,
+                    notes=p.kasvin_huomautuksia,
+                    inspections=[]
+                )
+                if lastInspection or allInspections:
+                    sorted_inspections = sorted(p.tarkastusmerkinta, key=lambda i: i.tarkastuspvm, reverse=True) if p.tarkastusmerkinta else []
+                    if not allInspections and sorted_inspections:
+                        sorted_inspections = [sorted_inspections[0]]
+                        
+                    for insp in sorted_inspections:
+                        if not insp.deleted_at:
+                            place_data.inspections.append(InspectionData(
+                                date=str(insp.tarkastuspvm) if insp.tarkastuspvm else None,
+                                living=str(insp.elavia_yksiloita) if insp.elavia_yksiloita else None,
+                                notes=insp.menestymista_koskevat_havainnot,
+                                inspector=insp.tarkastaja,
+                                plant_notes=insp.kasvin_huomautuksia
+                            ))
+                dept_data.placements.append(place_data)
+            ext.departments.append(dept_data)
+        if ext.departments:
+            has_data = True
+            
+    if originData and h.alkuperaa_koskevat_tiedot:
+        ext.origin = []
+        for o in h.alkuperaa_koskevat_tiedot:
+            ext.origin.append(OriginData(
+                alkuperatyyppi=o.alkuperatyyppi,
+                maan_ISOkoodi=o.maan_ISOkoodi,
+                maa=o.maa,
+                alue=o.alue,
+                ala_alue=o.ala_alue,
+                kunta=o.kunta,
+                kyla=o.kyla,
+                kasvupaikka=o.kasvupaikka,
+                korkeus=o.korkeus,
+                grid_27_E=o.grid_27_E,
+                latitude=o.latitude,
+                longitude=o.longitude,
+                keraaja=o.keraaja,
+                kerayspvm=o.kerayspvm,
+                keraysnumero=o.keraysnumero,
+                keraysretki=o.keraysretki,
+                muita_keraystietoja=o.muita_keraystietoja
+            ))
+        if ext.origin:
+            has_data = True
+            
+    if seedData and h.kasvatustietoja:
+        ext.seeds = []
+        for s in h.kasvatustietoja:
+            ext.seeds.append(SeedData(
+                bank=s.siemenpankki,
+                left=str(s.siemenia_jaljella) if s.siemenia_jaljella else None,
+                storage_method=s.siementen_varastoimistapa,
+                notes=s.huomautuksia
+            ))
+        if ext.seeds:
+            has_data = True
+            
+    if actions and h.toimenpide:
+        ext.actions = []
+        for a in h.toimenpide:
+            if not a.deleted_at:
+                ext.actions.append(ActionData(
+                    date=str(a.pvm) if a.pvm else None,
+                    action=str(a.toimenpide) if a.toimenpide else None,
+                    maker=None,
+                    notes=None
+                ))
+        if ext.actions:
+            has_data = True
+            
+    if cultivationPurpose and h.puutarhassa_viljelyn_tarkoitus:
+        ext.cultivation_purposes = [cp.puutarhassa_viljelyn_tarkoitus for cp in h.puutarhassa_viljelyn_tarkoitus if cp.puutarhassa_viljelyn_tarkoitus]
+        has_data = True
+        
+    if sampleData and h.naytetietoja:
+        ext.samples = []
+        for s in h.naytetietoja:
+            ext.samples.append(SampleData(
+                type=str(s.naytteen_tyyppi) if s.naytteen_tyyppi else None,
+                location=str(s.naytteen_sijainti) if s.naytteen_sijainti else None
+            ))
+        if ext.samples:
+            has_data = True
+            
+    if determinationMarks and h.maaritysmerkinta:
+        ext.determinations = []
+        for dm in h.maaritysmerkinta:
+            ext.determinations.append(DeterminationData(
+                date=str(dm.maarityspvm) if dm.maarityspvm else None,
+                by=str(dm.maarittaja) if dm.maarittaja else None,
+                level=dm.maaritystaso,
+                notes=dm.huomautus,
+                old_taxon=dm.vanhataksoni,
+                new_taxon=str(dm.uusitaksoni) if dm.uusitaksoni else None
+            ))
+        if ext.determinations:
+            has_data = True
+            
+    return ext if has_data else None
 
 
-@router.get("/hankinta")
+@router.get("/hankinta", response_model=ReportResponse)
 def generate_hankinta_raportti(
     taxon: Optional[str] = None,
     acquisition_number: Optional[str] = None,
@@ -107,11 +254,8 @@ def generate_hankinta_raportti(
     originData: bool = False,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Hankintatiedot, Taksoni, Heimo).join(
-        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
-    ).outerjoin(
-        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
-    )
+    eager_load_extended = any([extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks])
+    query = _get_base_report_query(db, eager_load_extended)
     
     if taxon:
         query = query.filter(Taksoni.tieteellinen_nimi.ilike(f"%{taxon}%"))
@@ -119,98 +263,65 @@ def generate_hankinta_raportti(
         query = query.filter(Hankintatiedot.hankintanumero.ilike(f"%{acquisition_number}%"))
         
     query = query.order_by(Heimo.nimi, Taksoni.tieteellinen_nimi, Hankintatiedot.hankintanumero)
-    
     rows = query.all()
     
-    if not rows:
-        return {"report": "No records found."}
-        
-    report = "Acquisition Report\n\n"
-    
-    current_family = None
-    current_taxon = None
-    
-    for h, t, heimo in rows:
-        heimonimi = heimo.nimi if heimo else 'Unknown Family'
-        if heimonimi != current_family:
-            report += f"{heimonimi}\n\n"
-            current_family = heimonimi
-            
-        if t.tieteellinen_nimi != current_taxon:
-            report += f"\t{t.tieteellinen_nimi}\n"
-            current_taxon = t.tieteellinen_nimi
-            
-        report += f"\n\t{h.hankintanumero or 'No Acq Number'}\n"
-        if h.hankintanimi:
-            report += f"\tName: {h.hankintanimi}\n"
-            
-        report = _append_extended_data(
-            report, h, db, extensiveData, department, originData, seedData,
-            actions, cultivationPurpose, sampleData, determinationMarks,
-            lastInspection, allInspections
-        )
-    return {"report": report}
+    items = []
+    for h in rows:
+        ext_data = _extract_extended_data(h, extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks, lastInspection, allInspections)
 
-@router.get("/kokooma")
+        t = h.taksoni
+        heimo = t.heimo if t else None
+        
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            hankintanimi=h.hankintanimi,
+            tieteellinen_nimi=t.tieteellinen_nimi if t else None,
+            heimo=heimo.nimi if heimo else "Tuntematon heimo",
+            extended_data=ext_data
+        ))
+        
+    return {"items": items}
+
+@router.get("/kokooma", response_model=ReportResponse)
 def generate_kokooma_raportti(
     taxon: Optional[str] = None,
     status: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Hankintatiedot, Taksoni, Heimo).join(
-        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
-    ).outerjoin(
-        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
-    )
-    
+    query = _get_base_report_query(db, eager_load_departments=True)
     if taxon:
         query = query.filter(Taksoni.tieteellinen_nimi.ilike(f"%{taxon}%"))
         
     query = query.order_by(Heimo.nimi, Taksoni.tieteellinen_nimi, Hankintatiedot.hankintanumero)
-    
     rows = query.all()
     
-    if not rows:
-        return {"report": "No records found."}
+    items = []
+    for h in rows:
+        t = h.taksoni
+        heimo = t.heimo if t else None
         
-    report = "Compilation Report\n\n"
-    
-    current_family = None
-    current_taxon = None
-    
-    for h, t, heimo in rows:
-        heimonimi = heimo.nimi if heimo else 'Unknown Family'
-        
-        osasto_numeros = [o.osaston_numero for o in db.query(Osastopaikka.osaston_numero).filter(Osastopaikka.hankintaID == h.hankintaID).all()]
         sijs = []
-        if osasto_numeros:
-            sij_query = db.query(Sijoituspaikka).filter(Sijoituspaikka.osaston_numero.in_(osasto_numeros))
-            if status and status != "Any":
-                sij_query = sij_query.filter(Sijoituspaikka.kasvin_status == status)
-            sijs = sij_query.all()
+        for o in h.osastopaikka:
+            for s in o.sijoituspaikka:
+                if status and status != "Any" and s.kasvin_status != status:
+                    continue
+                sijs.append(s)
             
         if status and status != "Any" and not sijs:
             continue
             
-        if heimonimi != current_family:
-            report += f"{heimonimi}\n\n"
-            current_family = heimonimi
-            
-        if t.tieteellinen_nimi != current_taxon:
-            report += f"\t{t.tieteellinen_nimi}\n"
-            current_taxon = t.tieteellinen_nimi
-            
-        report += f"\n\t{h.hankintanumero or 'No Acq Number'}\n"
+        locations = [{"location": s.sijoituspaikan_nimi, "status": s.kasvin_status} for s in sijs if s.sijoituspaikan_nimi]
         
-        if not sijs and osasto_numeros:
-            sijs = db.query(Sijoituspaikka).filter(Sijoituspaikka.osaston_numero.in_(osasto_numeros)).all()
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi if t else None,
+            heimo=heimo.nimi if heimo else "Tuntematon heimo",
+            locations=locations
+        ))
             
-        for sij in sijs:
-            report += f"\tLocation: {sij.sijoituspaikan_nimi} (Status: {sij.kasvin_status})\n"
-            
-    return {"report": report}
+    return {"items": items}
 
-@router.get("/erikois")
+@router.get("/erikois", response_model=ReportResponse)
 def generate_erikois_raportti(
     collection_name: Optional[str] = None,
     extensiveData: bool = False,
@@ -225,11 +336,9 @@ def generate_erikois_raportti(
     cultivationPurpose: bool = False,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Hankintatiedot, Taksoni, Heimo).join(
-        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
-    ).outerjoin(
-        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
-    ).filter(
+    eager_load_extended = any([extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks])
+    query = _get_base_report_query(db, eager_load_extended)
+    query = query.filter(
         Hankintatiedot.erikoiskokoelma_oma_puutarha != None,
         Hankintatiedot.erikoiskokoelma_oma_puutarha != ''
     )
@@ -238,31 +347,28 @@ def generate_erikois_raportti(
         query = query.filter(Hankintatiedot.erikoiskokoelma_oma_puutarha.ilike(f"%{collection_name}%"))
         
     query = query.order_by(Heimo.nimi, Taksoni.tieteellinen_nimi, Hankintatiedot.hankintanumero)
-    
     rows = query.all()
     
-    if not rows:
-        return {"report": "No records found for this collection."}
-        
-    report = "Special Collection Report\n\n"
-    current_collection = None
-    sorted_rows = sorted(rows, key=lambda x: x[0].erikoiskokoelma_oma_puutarha or "")
+    sorted_rows = sorted(rows, key=lambda x: x.erikoiskokoelma_oma_puutarha or "")
     
-    for h, t, heimo in sorted_rows:
-        if h.erikoiskokoelma_oma_puutarha != current_collection:
-            report += f"\n--- Collection: {h.erikoiskokoelma_oma_puutarha} ---\n\n"
-            current_collection = h.erikoiskokoelma_oma_puutarha
-            
-        report += f"{t.tieteellinen_nimi} ({h.hankintanumero})\n"
-        report = _append_extended_data(
-            report, h, db, extensiveData, department, originData, seedData,
-            actions, cultivationPurpose, sampleData, determinationMarks,
-            lastInspection, allInspections
-        )
+    items = []
+    for h in sorted_rows:
+        ext_data = _extract_extended_data(h, extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks, lastInspection, allInspections)
+        
+        t = h.taksoni
+        heimo = t.heimo if t else None
+        
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi if t else None,
+            heimo=heimo.nimi if heimo else "Tuntematon heimo",
+            erikoiskokoelma=h.erikoiskokoelma_oma_puutarha,
+            extended_data=ext_data
+        ))
                 
-    return {"report": report}
+    return {"items": items}
 
-@router.get("/suppea_osasto")
+@router.get("/suppea_osasto", response_model=ReportResponse)
 def generate_suppea_osasto_raportti(
     department: Optional[str] = None,
     status: Optional[str] = None,
@@ -276,16 +382,19 @@ def generate_suppea_osasto_raportti(
     if department:
         query = query.filter(Osastopaikka.osaston_nimi.ilike(f"%{department}%"))
     rows = query.all()
-    if not rows:
-        return {"report": "No records found."}
-    report = "Concise Department Report\n\n"
+    
+    items = []
     for o, h, t in rows:
-        report += f"{o.osaston_nimi} - {t.tieteellinen_nimi} ({h.hankintanumero})\n"
-    return {"report": report}
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi,
+            locations=[{"department": o.osaston_nimi}]
+        ))
+    return {"items": items}
 
 @router.get("/laaja_osasto")
 def generate_laaja_osasto_raportti(
-    department: Optional[str] = None,
+    department_filter: Optional[str] = Query(None, alias="department_filter"),
     taxon: Optional[str] = None,
     acquisition_number: Optional[str] = None,
     status: Optional[str] = None,
@@ -293,6 +402,15 @@ def generate_laaja_osasto_raportti(
     onlyDepartmentNames: bool = False,
     sortBy: Optional[str] = None,
     extensiveData: bool = False,
+    originData: bool = False,
+    determinationMarks: bool = False,
+    seedData: bool = False,
+    actions: bool = False,
+    cultivationPurpose: bool = False,
+    sampleData: bool = False,
+    department: bool = False,
+    lastInspection: bool = False,
+    allInspections: bool = False,
     db: Session = Depends(get_db)
 ):
     query = db.query(Osastopaikka, Hankintatiedot, Taksoni, Heimo).join(
@@ -307,8 +425,8 @@ def generate_laaja_osasto_raportti(
         query = query.join(Sijoituspaikka, Osastopaikka.osaston_numero == Sijoituspaikka.osaston_numero)
         query = query.filter(Sijoituspaikka.kasvin_status == status)
 
-    if department:
-        query = query.filter(Osastopaikka.osaston_nimi.ilike(f"%{department}%"))
+    if department_filter:
+        query = query.filter(Osastopaikka.osaston_nimi.ilike(f"%{department_filter}%"))
     if taxon:
         query = query.filter(Taksoni.tieteellinen_nimi.ilike(f"%{taxon}%"))
     if acquisition_number:
@@ -326,23 +444,32 @@ def generate_laaja_osasto_raportti(
     query = query.distinct()
     rows = query.all()
     
-    if not rows:
-        return {"report": "No records found."}
-
     if onlyDepartmentNames:
         departments = sorted(list(set([row[0].osaston_nimi for row in rows if row[0].osaston_nimi])))
-        report = "Department Names\n\n" + "\n".join(departments)
-        return {"report": report}
+        return {"items": [{"name": d} for d in departments]}
+        
+    items = []
+    hankinta_ids = [h.hankintaID for _, h, _, _ in rows]
+    if hankinta_ids:
+        eager_load_extended = any([extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks])
+        h_query = _get_base_report_query(db, eager_load_extended).filter(Hankintatiedot.hankintaID.in_(hankinta_ids))
+        h_dict = {h.hankintaID: h for h in h_query.all()}
+        
+        for o, h, t, heimo in rows:
+            loaded_h = h_dict.get(h.hankintaID, h)
+            ext_data = _extract_extended_data(loaded_h, extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks, lastInspection, allInspections)
+            
+            items.append({
+                "department": o.osaston_nimi,
+                "hankintanumero": loaded_h.hankintanumero,
+                "tieteellinen_nimi": t.tieteellinen_nimi,
+                "heimo": heimo.nimi if heimo else "Tuntematon heimo",
+                "extended_data": ext_data.model_dump() if ext_data else None
+            })
+            
+    return {"items": items}
 
-    report = "Extensive Department Report\n\n"
-    for row in rows:
-        o, h, t, _ = row
-        report += f"{o.osaston_nimi}\n\t{t.tieteellinen_nimi} ({h.hankintanumero})\n"
-        if extensiveData and h.lisatiedot:
-            report += f"\tNotes: {h.lisatiedot}\n"
-    return {"report": report}
-
-@router.get("/lahettaja")
+@router.get("/lahettaja", response_model=ReportResponse)
 def generate_lahettaja_raportti(
     sender: Optional[str] = None,
     senderId: Optional[str] = None,
@@ -358,29 +485,27 @@ def generate_lahettaja_raportti(
     cultivationPurpose: bool = False,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Hankintatiedot, Taksoni).join(
-        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
-    )
+    eager_load_extended = any([extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks])
+    query = _get_base_report_query(db, eager_load_extended)
     
-    # Normally we would filter by lahettaja table, but 'lahettajanro'/'saatu_lahettajalta' can be used if it's stored there.
-    # For now we'll do a basic filter on Hankintatiedot if any sender string is present.
-    # We will just fetch everything and not filter explicitly if 'saatu_lahettajalta' is not perfectly matching, but let's assume it matches.
     if senderId:
         query = query.filter(Hankintatiedot.lahettajanro == senderId)
     
     rows = query.limit(500).all()
-    if not rows:
-        return {"report": "No records found."}
+    
+    items = []
+    for h in rows:
+        ext_data = _extract_extended_data(h, extensiveData, department, originData, seedData, actions, cultivationPurpose, sampleData, determinationMarks, lastInspection, allInspections)
+        t = h.taksoni
+        heimo = t.heimo if t else None
         
-    report = f"Sender Report for {sender or senderId or 'All'}\n\n"
-    for h, t in rows:
-        report += f"{t.tieteellinen_nimi} ({h.hankintanumero})\n"
-        report = _append_extended_data(
-            report, h, db, extensiveData, department, originData, seedData,
-            actions, cultivationPurpose, sampleData, determinationMarks,
-            lastInspection, allInspections
-        )
-    return {"report": report}
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi if t else None,
+            heimo=heimo.nimi if heimo else "Tuntematon heimo",
+            extended_data=ext_data
+        ))
+    return {"items": items}
 
 @router.get("/lappu")
 def generate_lappu_raportti(
@@ -391,14 +516,11 @@ def generate_lappu_raportti(
     if taxon:
         query = query.filter(Taksoni.tieteellinen_nimi.ilike(f"%{taxon}%"))
     rows = query.limit(50).all()
-    if not rows:
-        return {"report": "No records found."}
-    report = "Label/Tag Data\n\n"
-    for t in rows:
-        report += f"[{t.tieteellinen_nimi}]\n"
-    return {"report": report}
+    
+    items = [{"tieteellinen_nimi": t.tieteellinen_nimi} for t in rows]
+    return {"items": items}
 
-@router.get("/siemen")
+@router.get("/siemen", response_model=ReportResponse)
 def generate_siemen_raportti(
     taxon: Optional[str] = None,
     acquisition_number: Optional[str] = None,
@@ -416,25 +538,63 @@ def generate_siemen_raportti(
         query = query.filter(Hankintatiedot.hankintanumero.ilike(f"%{acquisition_number}%"))
         
     rows = query.all()
-    if not rows:
-        return {"report": "No records found."}
-    report = "Seed Report\n\n"
+    
+    items = []
     for k, h, t in rows:
-        report += f"{t.tieteellinen_nimi}\n\tAcq: {h.hankintanumero}\n\tBank: {k.siemenpankki}\n"
-    return {"report": report}
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi,
+            extended_data=ExtendedData(seeds=[SeedData(bank=k.siemenpankki)])
+        ))
+    return {"items": items}
 
-@router.get("/osasto_listaus")
-def generate_osasto_listaus_raportti(db: Session = Depends(get_db)):
-    rows = db.query(Osastopaikka).limit(100).all()
-    if not rows:
-        return {"report": "No records found."}
-    report = "Department List\n\n"
-    for o in rows:
-        report += f"{o.osaston_nimi} ({o.osaston_numero})\n"
-    return {"report": report}
+@router.get("/osasto_listaus", response_model=ReportResponse)
+def generate_osasto_listaus_raportti(
+    department: Optional[str] = None,
+    status: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Osastopaikka, Hankintatiedot, Taksoni, Heimo).join(
+        Hankintatiedot, Osastopaikka.hankintaID == Hankintatiedot.hankintaID
+    ).join(
+        Taksoni, Hankintatiedot.taksonin_nro == Taksoni.taksonin_nro
+    ).outerjoin(
+        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
+    )
 
-from app.models.lahettaja import Lahettaja
-from app.models.viite import Viite
+    if status and status != "Any":
+        query = query.join(Sijoituspaikka, Osastopaikka.osaston_numero == Sijoituspaikka.osaston_numero)
+        query = query.filter(Sijoituspaikka.kasvin_status == status)
+
+    if department:
+        query = query.filter(Osastopaikka.osaston_nimi.ilike(f"%{department}%"))
+
+    query = query.order_by(Heimo.nimi, Taksoni.tieteellinen_nimi)
+    rows = query.distinct().all()
+
+    items = []
+    osasto_numeros = [o.osaston_numero for o, _, _, _ in rows if o.osaston_numero]
+    sijs_dict = {}
+    if osasto_numeros:
+        all_sijs = db.query(Sijoituspaikka).filter(Sijoituspaikka.osaston_numero.in_(osasto_numeros)).all()
+        for s in all_sijs:
+            if s.osaston_numero not in sijs_dict:
+                sijs_dict[s.osaston_numero] = []
+            sijs_dict[s.osaston_numero].append(s.sijoituspaikan_nimi)
+            
+    for o, h, t, heimo in rows:
+        locations = [{"department": o.osaston_nimi}]
+        if o.osaston_numero in sijs_dict:
+            locations.append({"placement": ", ".join([name for name in sijs_dict[o.osaston_numero] if name])})
+            
+        items.append(ReportItemBase(
+            hankintanumero=h.hankintanumero,
+            tieteellinen_nimi=t.tieteellinen_nimi,
+            heimo=heimo.nimi if heimo else "Tuntematon heimo",
+            locations=locations
+        ))
+        
+    return {"items": items}
 
 @router.get("/lahettaja_viite")
 def generate_lahettaja_viite_raportti(
@@ -444,27 +604,151 @@ def generate_lahettaja_viite_raportti(
 ):
     if list_type == "sender":
         rows = db.query(Lahettaja).order_by(Lahettaja.lahettajan_nimi).limit(500).all()
-        if not rows:
-            return {"report": "No senders found."}
-            
-        report = "Sender List\n\n"
+        items = []
         for r in rows:
-            report += f"{r.lahettajan_nimi or ''} ({r.lahettajan_tunnus_puutarha or ''})\n"
+            item = {"nimi": r.lahettajan_nimi, "tunnus": r.lahettajan_tunnus_puutarha}
             if extensiveData:
-                if getattr(r, 'osoite', None): report += f"\tAddress: {r.osoite}\n"
-                if getattr(r, 'puhelin', None): report += f"\tPhone: {r.puhelin}\n"
-                if getattr(r, 'lisatiedot', None): report += f"\tNotes: {r.lisatiedot}\n"
-        return {"report": report}
+                item["osoite"] = r.osoite
+                item["puhelin"] = r.puhelin
+                item["lisatiedot"] = r.lisatiedot
+            items.append(item)
+        return {"items": items}
         
     elif list_type == "reference":
         rows = db.query(Viite).order_by(Viite.viitteen_lyhenne).limit(500).all()
-        if not rows:
-            return {"report": "No references found."}
-            
-        report = "Reference List\n\n"
+        items = []
         for r in rows:
-            report += f"{r.viitteen_lyhenne or ''}: {r.koko_viite or ''}\n"
-            if extensiveData and getattr(r, 'lisatiedot', None):
-                report += f"\tNotes: {r.lisatiedot}\n"
-        return {"report": report}
+            item = {"lyhenne": r.viitteen_lyhenne, "koko_viite": r.koko_viite}
+            if extensiveData:
+                item["lisatiedot"] = r.lisatiedot
+            items.append(item)
+        return {"items": items}
 
+@router.get("/lista_haku", response_model=ListHakuResponse)
+def get_prebuilt_queries(db: Session = Depends(get_db)):
+    rows = db.query(ListaHaku).all()
+    return {"items": [{"nimi": r.nimi} for r in rows if r.nimi]}
+
+@router.get("/taksoni", response_model=TaxonReportResponse)
+def generate_taksoni_raportti(
+    taxon: Optional[str] = None,
+    authorInfo: bool = False,
+    foreignNames: bool = False,
+    synonyms: bool = False,
+    distributionData: bool = False,
+    habitatData: bool = False,
+    plannedHabitat: bool = False,
+    environmentIndicator: bool = False,
+    usagePurpose: bool = False,
+    plantProperties: bool = False,
+    cultivationData: bool = False,
+    agreements: bool = False,
+    sampleData: bool = False,
+    labelData: bool = False,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Taksoni).outerjoin(
+        Heimo, Taksoni.jarjestysnumero == Heimo.jarjestysnumero
+    )
+    query = query.options(joinedload(Taksoni.heimo))
+    
+    if foreignNames: query = query.options(selectinload(Taksoni.muunkielinen_nimi))
+    if synonyms: 
+        query = query.options(selectinload(Taksoni.synonyymi))
+    if distributionData: 
+        query = query.options(selectinload(Taksoni.maailman_levinneisyysalue), selectinload(Taksoni.suomalainen_levinneisyysalue))
+    if habitatData:
+        query = query.options(selectinload(Taksoni.alkuperainen_kasvupaikka), selectinload(Taksoni.suomalainen_kasvupaikka))
+    if plannedHabitat: query = query.options(selectinload(Taksoni.suunniteltu_kasvupaikka))
+    if environmentIndicator: query = query.options(selectinload(Taksoni.ymparistoindikaattoriluonne))
+    if usagePurpose: query = query.options(selectinload(Taksoni.kasvin_kayttotarkoitus))
+    if cultivationData: query = query.options(selectinload(Taksoni.taksonin_viljelytiedot))
+    if agreements: query = query.options(selectinload(Taksoni.kansainvaliset_sopimukset))
+    if sampleData: query = query.options(selectinload(Taksoni.naytetieto))
+    if labelData: query = query.options(selectinload(Taksoni.taksonin_lappu))
+
+    if taxon:
+        query = query.filter(Taksoni.tieteellinen_nimi.ilike(f"%{taxon}%"))
+    
+    rows = query.all()
+    items = []
+    
+    for t in rows:
+        h = t.heimo
+        item = TaxonReportItem(
+            heimo=h.nimi if h else "Tuntematon heimo",
+            tieteellinen_nimi=t.tieteellinen_nimi
+        )
+        
+        if authorInfo:
+            item.suku = t.suku
+            item.suvun_auktori = t.suvun_auktori
+            item.laji = t.laji
+            item.lajin_auktori = t.lajin_auktori
+            
+        if foreignNames and t.muunkielinen_nimi:
+            item.muunkieliset_nimet = [f.nimi for f in t.muunkielinen_nimi if f.nimi]
+            
+        if synonyms and t.synonyymi:
+            item.synonyymit = [s.nimi for s in t.synonyymi if s.nimi]
+            
+        if distributionData:
+            if t.maailman_levinneisyysalue:
+                item.maailman_levinneisyysalueet = [m.levinneisyysalue for m in t.maailman_levinneisyysalue if m.levinneisyysalue]
+            if t.suomalainen_levinneisyysalue:
+                item.suomalaiset_levinneisyysalueet = [m.levinneisyysalue for m in t.suomalainen_levinneisyysalue if m.levinneisyysalue]
+                
+        if habitatData:
+            if t.alkuperainen_kasvupaikka:
+                item.alkuperaiset_kasvupaikat = [m.alkuperainen_kasvupaikka for m in t.alkuperainen_kasvupaikka if m.alkuperainen_kasvupaikka]
+            if t.suomalainen_kasvupaikka:
+                item.suomalaiset_kasvupaikat = [m.kasvupaikka for m in t.suomalainen_kasvupaikka if m.kasvupaikka]
+                
+        if plannedHabitat and t.suunniteltu_kasvupaikka:
+            item.suunnitellut_kasvupaikat = [{"osasto": str(p.osasto), "sijoituspaikka": str(p.sijoituspaikka)} for p in t.suunniteltu_kasvupaikka]
+            
+        if environmentIndicator and t.ymparistoindikaattoriluonne:
+            item.ymparistoindikaattoriluonteet = [e.ymparistoindikaattoriluonne for e in t.ymparistoindikaattoriluonne if e.ymparistoindikaattoriluonne]
+            
+        if usagePurpose and t.kasvin_kayttotarkoitus:
+            item.kayttotarkoitukset = [u.kaytto for u in t.kasvin_kayttotarkoitus if u.kaytto]
+            
+        if plantProperties:
+            item.muita_tietoja = t.muita_tietoja
+            
+        if cultivationData and t.taksonin_viljelytiedot:
+            item.viljelytiedot = [{"kasvitaudit": c.kasvitaudit_ja_tuholaiset or "", "lisaystapa": c.lisaystapa or ""} for c in t.taksonin_viljelytiedot]
+            
+        if agreements and t.kansainvaliset_sopimukset:
+            item.sopimukset = [a.Sopimuksen_nimi for a in t.kansainvaliset_sopimukset if a.Sopimuksen_nimi]
+            
+        if sampleData and t.naytetieto:
+            item.naytetiedot = [{"tyyppi": str(n.tyyppi), "tiedot": str(n.tiedot)} for n in t.naytetieto]
+            
+        if labelData and t.taksonin_lappu:
+            item.lapputiedot = [l.Lappu_teksti for l in t.taksonin_lappu if l.Lappu_teksti]
+            
+        items.append(item)
+        
+    return {"items": items}
+
+@router.post("/sql", response_model=SqlReportResponse)
+def generate_sql_report(query: SqlQuery, db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SET TRANSACTION READ ONLY"))
+        
+        result = db.execute(text(query.query))
+        rows = result.fetchall()
+        
+        if not rows:
+            return {"columns": [], "rows": []}
+            
+        cols = list(result.keys())
+        formatted_rows = [list(row) for row in rows]
+        
+        return {"columns": cols, "rows": formatted_rows}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        db.rollback()

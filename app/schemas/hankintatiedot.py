@@ -54,3 +54,15 @@ class HankintatiedotTags(BaseModel):
     why_fi: Optional[str] = None
     time_definition_en: Optional[str] = None
     time_definition_fi: Optional[str] = None
+
+from app.schemas.sijoituspaikka import Sijoituspaikka as SijoituspaikkaSchema
+
+class HankintatiedotWithCoordinates(Hankintatiedot):
+    coordinates: List[SijoituspaikkaSchema] = []
+
+class HankintatiedotWithCoordinatesPage(BaseModel):
+    items: List[HankintatiedotWithCoordinates]
+    total: int
+    page: int
+    page_size: int
+    pages: int

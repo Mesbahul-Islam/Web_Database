@@ -26,11 +26,13 @@ def _coerce_value(column: Any, raw: str) -> Any:  # alue: area
     return raw
 
 
-def apply_filters(query, model, params: QueryParams):
-    # Disable all relationship loading: prevents N+1 queries and resource exhaustion
-    # Relationships will be None unless explicitly eager-loaded in the endpoint
+def apply_filters(query, model, params: QueryParams, exclude_noload: Optional[set] = None):
+    # Disable relationship loading unless explicitly excluded in endpoint
+    exclude_noload = exclude_noload or set()
     for relationship_prop in model.__mapper__.relationships:
-        query = query.options(noload(relationship_prop))
+        if relationship_prop.key not in exclude_noload:
+            query = query.options(noload(relationship_prop))
+
 
     search = params.get("search")
     if search:

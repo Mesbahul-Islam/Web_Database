@@ -15,7 +15,7 @@ services:
       # Example: DB_RESTORE_FILE=backup.sql
       DB_RESTORE_FILE: "backup-su 22.11.2020.back"
     ports:
-      - "3306:3306"
+      - "3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       - ./db-backups:/restore:ro
