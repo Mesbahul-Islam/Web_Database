@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, List
 from datetime import date, datetime
+from app.schemas.sijoituspaikka import Sijoituspaikka as SijoituspaikkaSchema
 
 class HankintatiedotBase(BaseModel):
     hankintaID: int
@@ -55,10 +56,10 @@ class HankintatiedotTags(BaseModel):
     time_definition_en: Optional[str] = None
     time_definition_fi: Optional[str] = None
 
-from app.schemas.sijoituspaikka import Sijoituspaikka as SijoituspaikkaSchema
+
 
 class HankintatiedotWithCoordinates(Hankintatiedot):
-    coordinates: List[SijoituspaikkaSchema] = []
+    coordinates: List[str] = []
 
 class HankintatiedotWithCoordinatesPage(BaseModel):
     items: List[HankintatiedotWithCoordinates]

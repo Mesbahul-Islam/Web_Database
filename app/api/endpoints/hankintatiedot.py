@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from math import ceil
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload, contains_eager
 
 from typing import Annotated
 
@@ -31,6 +31,7 @@ from app.schemas.naytetietoja import NaytetietojaPage as NaytetietojaPage
 from app.models.osastopaikka import Osastopaikka as OsastopaikkaModel
 from app.schemas.osastopaikka import OsastopaikkaPage as OsastopaikkaPage
 from app.schemas.sijoituspaikka import Sijoituspaikka as SijoituspaikkaSchema
+from app.models.sijoituspaikka import Sijoituspaikka as SijoituspaikkaModel
 
 from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitus as PuutarhassaViljelynTarkoitusModel
 from app.schemas.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitusPage as PuutarhassaViljelynTarkoitusPage
@@ -69,9 +70,16 @@ def read_with_coordinates(
     page_size: int = Query(200, ge=1),
     db: Session = Depends(get_db),
 ):
-    query = apply_filters(db.query(Model), Model, request.query_params, exclude_noload={"osastopaikka"})
+    base_query = (
+        db.query(Model)
+        .join(Model.osastopaikka)
+        .join(OsastopaikkaModel.sijoituspaikka)
+        .filter(SijoituspaikkaModel.sijoituspaikan_koordinaatit.isnot(None))
+        .filter(SijoituspaikkaModel.sijoituspaikan_koordinaatit != "")
+    )
+    query = apply_filters(base_query, Model, request.query_params, exclude_noload={"osastopaikka"})
     query = query.options(
-        joinedload(Model.osastopaikka).joinedload(OsastopaikkaModel.sijoituspaikka)
+        contains_eager(Model.osastopaikka).contains_eager(OsastopaikkaModel.sijoituspaikka)
     )
 
 
@@ -83,16 +91,16 @@ def read_with_coordinates(
 
     result_items = []
     for item in items:
-        coords_list = []
-        if item.osastopaikka:
-            for osasto in item.osastopaikka:
-                if osasto.sijoituspaikka:
-                    for sijoitus in osasto.sijoituspaikka:
-                        if sijoitus.sijoituspaikan_koordinaatit:
-                            coords_list.append(SijoituspaikkaSchema.model_validate(sijoitus))
-        item_dict = HankintatiedotWithCoordinates.model_validate(item).model_dump()
-        item_dict["coordinates"] = coords_list
-        result_items.append(item_dict)
+        coords = []
+        for osasto in (item.osastopaikka or []):
+            for sijoitus in (osasto.sijoituspaikka or []):
+                if sijoitus.sijoituspaikan_koordinaatit:
+                    coords.append(sijoitus.sijoituspaikan_koordinaatit)
+
+        # Convert base model to dict, attach coordinates list, and instantiate schema
+        item_dict = Schema.model_validate(item).model_dump()
+        item_dict["coordinates"] = coords
+        result_items.append(HankintatiedotWithCoordinates(**item_dict))
 
 
     return {
