@@ -277,3 +277,16 @@ async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCre
 async def create_one(payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     return await create_item(payload, db, Model)
+from app.models.tarkastusmerkinta import Tarkastusmerkinta as TarkastusmerkintaModel
+from app.schemas.tarkastusmerkinta import TarkastusmerkintaPage
+from app.models.sijoituspaikka import Sijoituspaikka as SijoituspaikkaModel
+
+@router.get("/{hankintaID}/tarkastusmerkinta", response_model=TarkastusmerkintaPage)
+def read_tarkastusmerkinta_by_hankintaID(hankintaID: int, request: Request, page: int = Query(1, ge=1), page_size: int = Query(200, ge=1), db: Session = Depends(get_db)):
+    query = db.query(TarkastusmerkintaModel).join(SijoituspaikkaModel).join(OsastopaikkaModel).filter(OsastopaikkaModel.hankintaID == hankintaID)
+    query = apply_filters(query, TarkastusmerkintaModel, request.query_params)
+    total = query.count()
+    offset = (page - 1) * page_size
+    items = query.offset(offset).limit(page_size).all()
+    pages = ceil(total / page_size) if total else 0
+    return TarkastusmerkintaPage(items=items, total=total, page=page, page_size=page_size, pages=pages)

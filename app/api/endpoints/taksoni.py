@@ -109,6 +109,7 @@ def read_hankintatiedot_yhteenveto(
         Model.tieteellinen_nimi.label("tieteellinen_nimi"),
         Model.suku.label("suku"),
         Model.laji.label("laji"),
+        Model.lajin_auktori.label("auktori"),
         func.coalesce(group_concat(HankintatiedotModel.hankintanumero, ", "), "").label("hankintanumerot"),
         func.count(HankintatiedotModel.hankintaID).label("hankinnat_lkm")
     ).outerjoin(
@@ -117,7 +118,8 @@ def read_hankintatiedot_yhteenveto(
         Model.taksonin_nro,
         Model.tieteellinen_nimi,
         Model.suku,
-        Model.laji
+        Model.laji,
+        Model.lajin_auktori
     ).subquery()
     
     query = db.query(subq)
@@ -151,6 +153,7 @@ def read_hankintatiedot_yhteenveto(
             "tieteellinen_nimi": item.tieteellinen_nimi,
             "suku": item.suku,
             "laji": item.laji,
+            "auktori": item.auktori,
             "hankintanumerot": item.hankintanumerot if item.hankintanumerot is not None else "",
             "hankinnat_lkm": item.hankinnat_lkm if item.hankinnat_lkm is not None else 0,
             "searchId": str(item.taksonin_nro)
@@ -399,3 +402,5 @@ def read_ymparistoindikaattoriluonne_by_taksonin_nro(taksonin_nro: int, request:
         page_size=page_size,
         pages=pages,
     )
+
+

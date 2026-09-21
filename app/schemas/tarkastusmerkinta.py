@@ -3,6 +3,7 @@ from typing import List, Optional
 from datetime import datetime
 
 class TarkastusmerkintaBase(BaseModel):
+    tarkastusnro: Optional[int] = None
     tarkastuspvm: Optional[str] = None
     elavia_yksiloita: Optional[str] = None
     menestymista_koskevat_havainnot: Optional[str] = None

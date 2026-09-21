@@ -59,6 +59,7 @@ class TaksoninHankintatiedotYhteenveto(BaseModel):
     tieteellinen_nimi: Optional[str] = None
     suku: Optional[str] = None
     laji: Optional[str] = None
+    auktori: Optional[str] = None
     hankintanumerot: str
     hankinnat_lkm: int
     searchId: str
