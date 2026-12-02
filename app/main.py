@@ -24,7 +24,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 async def sqlalchemy_integrity_error_handler(request: Request, exc: IntegrityError):
     return JSONResponse(
         status_code=409,
-        content={"detail": "A conflict occurred with the database constraints (e.g., duplicate record or invalid foreign key).", "error": str(exc.orig) if hasattr(exc, "orig") else str(exc)}
+        content={"detail": "A conflict occurred with the database constraints (e.g., duplicate record or invalid foreign key)."}
     )
 
 app.add_middleware(

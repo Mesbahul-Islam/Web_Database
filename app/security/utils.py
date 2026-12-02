@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from fastapi import Depends, HTTPException, status
 from app.core.oauth_client import oauth2_scheme
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, RoleEnum
 from app.schemas.token import TokenData
 from app.security.token import password_hash
 from app.core.config import settings
@@ -62,3 +62,12 @@ def authenticate_user(db: Session, username: str, password: str) -> User | bool:
         return False
     return user
 
+
+
+async def require_admin(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Allow only logged-in admins; everyone else gets 403."""
+    if current_user.role_name != RoleEnum.ADMIN:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
+    return current_user

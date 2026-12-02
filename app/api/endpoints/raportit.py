@@ -1,3 +1,4 @@
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -5,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
+from app.security.utils import require_admin
 from app.models.alkuperaa_koskevat_tiedot import AlkuperaaKoskevatTiedot
 from app.models.alkuperainen_kasvupaikka import AlkuperainenKasvupaikka
 from app.models.hankintatiedot import Hankintatiedot
@@ -732,23 +734,57 @@ def generate_taksoni_raportti(
         
     return {"items": items}
 
-@router.post("/sql", response_model=SqlReportResponse)
+SQL_REPORT_MAX_ROWS = 5000
+_SQL_START = re.compile(r"^\s*(select|with)\b", re.IGNORECASE)
+_SQL_FORBIDDEN_TABLES = re.compile(r"\busers\b", re.IGNORECASE)
+
+
+def _validate_sql_report_query(raw: str) -> str:
+    """Allow exactly one read-only SELECT/WITH statement, with no comments.
+
+    The database session is also switched to read-only below; these checks
+    stop statement stacking ("...; COMMIT; DROP ...") and comment tricks
+    before anything reaches the database.
+    """
+    sql = raw.strip().rstrip(";").strip()
+    if not sql:
+        raise HTTPException(status_code=400, detail="Query is empty")
+    if ";" in sql:
+        raise HTTPException(status_code=400, detail="Only one statement is allowed")
+    if "--" in sql or "/*" in sql:
+        raise HTTPException(status_code=400, detail="Comments are not allowed")
+    if not _SQL_START.match(sql):
+        raise HTTPException(status_code=400, detail="Only SELECT queries are allowed")
+    if _SQL_FORBIDDEN_TABLES.search(sql):
+        raise HTTPException(status_code=400, detail="The users table cannot be queried")
+    return sql
+
+
+@router.post("/sql", response_model=SqlReportResponse, dependencies=[Depends(require_admin)])
 def generate_sql_report(query: SqlQuery, db: Session = Depends(get_db)):
+    sql = _validate_sql_report_query(query.query)
+    dialect = db.get_bind().dialect.name
     try:
-        db.execute(text("SET TRANSACTION READ ONLY"))
-        
-        result = db.execute(text(query.query))
-        rows = result.fetchall()
-        
+        if dialect == "sqlite":
+            db.execute(text("PRAGMA query_only = ON"))
+        else:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+
+        result = db.execute(text(sql))
+        rows = result.fetchmany(SQL_REPORT_MAX_ROWS)
+
         if not rows:
             return {"columns": [], "rows": []}
-            
+
         cols = list(result.keys())
         formatted_rows = [list(row) for row in rows]
-        
+
         return {"columns": cols, "rows": formatted_rows}
+    except HTTPException:
+        raise
     except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=f"Query failed: {type(e).__name__}")
     finally:
         db.rollback()
+        if dialect == "sqlite":
+            db.execute(text("PRAGMA query_only = OFF"))

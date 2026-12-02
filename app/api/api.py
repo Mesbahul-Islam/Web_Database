@@ -169,11 +169,13 @@ api_router.include_router(auth_router, prefix="/auth", tags=["Auth"])  # auth:
 ### Cache Monitoring ###
 
 from fastapi import APIRouter as CacheRouter
+from fastapi import Depends
 from app.cache import get_cache_stats
+from app.security.utils import require_admin
 
 cache_router = CacheRouter()
 
-@cache_router.get("/cache-stats", tags=["System"])
+@cache_router.get("/cache-stats", tags=["System"], dependencies=[Depends(require_admin)])
 def cache_stats():
     """Get current cache statistics and status."""
     return get_cache_stats()
