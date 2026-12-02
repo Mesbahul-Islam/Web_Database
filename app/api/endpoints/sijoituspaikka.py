@@ -7,7 +7,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.sijoituspaikka import Sijoituspaikka as Model  # sijoituspaikka: placement location
 from app.schemas.sijoituspaikka import Sijoituspaikka as Schema, SijoituspaikkaCreate as SchemaCreate
@@ -47,17 +47,17 @@ def read_one(sijoituspaikan_nro: int, db: Session = Depends(get_db)):  # sijoitu
     return item
 
 @router.post("/", response_model=Schema, status_code=201)
-async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("sijoituspaikka")
     return await create_item(payload, db, Model)
 
 @router.put("/{sijoituspaikan_nro}", response_model=Schema)
-async def update_one(sijoituspaikan_nro: int, payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_one(sijoituspaikan_nro: int, payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("sijoituspaikka")
     return await update_item(payload, db, Model, "sijoituspaikan_nro", sijoituspaikan_nro)
 
 @router.delete("/{sijoituspaikan_nro}", status_code=204)
-async def delete_one(sijoituspaikan_nro: int, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def delete_one(sijoituspaikan_nro: int, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("sijoituspaikka")
     await delete_item(db, Model, "sijoituspaikan_nro", sijoituspaikan_nro)
 @router.get("/{sijoituspaikan_nro}/tarkastusmerkinta", response_model=TarkastusmerkintaPage)

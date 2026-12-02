@@ -8,7 +8,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.hankintatiedot import Hankintatiedot as Model  # hankintatiedot: acquisition_data
 from app.schemas.hankintatiedot import (
@@ -120,17 +120,17 @@ def read_one(hankintaID: int, db: Session = Depends(get_db)):  # hankintaID: acq
     return item
 
 @router.post("/", response_model=Schema, status_code=201)
-async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     return await create_item(payload, db, Model)
 
 @router.put("/{hankintaID}", response_model=Schema)
-async def update_one(hankintaID: int, payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_one(hankintaID: int, payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     return await update_item(payload, db, Model, "hankintaID", hankintaID)
 
 @router.delete("/{hankintaID}", status_code=204)
-async def delete_one(hankintaID: int, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def delete_one(hankintaID: int, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     await delete_item(db, Model, "hankintaID", hankintaID)
 
@@ -142,7 +142,7 @@ def read_tags(hankintaID: int, db: Session = Depends(get_db)):
     return item
 
 @router.put("/{hankintaID}/tags", response_model=HankintatiedotTags)
-async def update_tags(hankintaID: int, payload: HankintatiedotTags, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_tags(hankintaID: int, payload: HankintatiedotTags, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     return await update_item(payload, db, Model, "hankintaID", hankintaID)
 
@@ -259,7 +259,7 @@ def read_ominaisuudet(hankintaID: int, db: Session = Depends(get_db)):
     return item
 
 @router.put("/{hankintaID}/ominaisuudet", response_model=HankinnanOminaisuudetSchema)
-async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     item = db.query(HankinnanOminaisuudetModel).filter(HankinnanOminaisuudetModel.hankintaID == hankintaID).first()
     if not item:
@@ -274,7 +274,7 @@ async def update_ominaisuudet(hankintaID: int, payload: HankinnanOminaisuudetCre
         return await update_item(payload, db, HankinnanOminaisuudetModel, "hankintaID", hankintaID)
 
 @router.post("/{hankintaID}/ominaisuudet", response_model=HankinnanOminaisuudetSchema, status_code=201)
-async def create_one(payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: HankinnanOminaisuudetCreateSchema, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("hankintatiedot")
     return await create_item(payload, db, Model)
 from app.models.tarkastusmerkinta import Tarkastusmerkinta as TarkastusmerkintaModel

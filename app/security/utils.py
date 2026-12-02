@@ -71,3 +71,16 @@ async def require_admin(
     if current_user.role_name != RoleEnum.ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     return current_user
+
+
+async def require_staff(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Allow garden staff and the owner (admin role). Public users get 403.
+
+    Roles: admin = the garden owner, staff = garden staff, user = the public
+    (may log in and read, but never change garden data).
+    """
+    if current_user.role_name not in (RoleEnum.ADMIN, RoleEnum.STAFF):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Staff privileges required")
+    return current_user

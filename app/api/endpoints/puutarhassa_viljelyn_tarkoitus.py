@@ -7,7 +7,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.puutarhassa_viljelyn_tarkoitus import PuutarhassaViljelynTarkoitus as Model  # puutarhassa_viljelyn_tarkoitus: garden cultivation purpose
 from app.schemas.puutarhassa_viljelyn_tarkoitus import (
@@ -50,7 +50,7 @@ def read_one(hankintaid: str, db: Session = Depends(get_db)):  # hankintaid: acq
 @router.post("/", response_model=Schema, status_code=201)
 async def create_one(
     payload: SchemaCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_staff)],
     db: Session = Depends(get_db),
 ):
     invalidate_endpoint_cache("puutarhassa_viljelyn_tarkoitus")
@@ -73,7 +73,7 @@ async def create_one(
 async def update_one(
     viljely_nro: int,
     payload: SchemaCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_staff)],
     db: Session = Depends(get_db),
 ):
     invalidate_endpoint_cache("puutarhassa_viljelyn_tarkoitus")
@@ -95,7 +95,7 @@ async def update_one(
 @router.delete("/{viljely_nro}", status_code=204)
 async def delete_one(
     viljely_nro: int,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_staff)],
     db: Session = Depends(get_db),
 ):
     invalidate_endpoint_cache("puutarhassa_viljelyn_tarkoitus")

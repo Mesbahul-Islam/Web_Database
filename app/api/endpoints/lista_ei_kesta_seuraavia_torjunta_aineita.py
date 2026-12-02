@@ -7,7 +7,7 @@ from app.api.crud import create_item, update_item, delete_item
 from app.api.query import apply_filters, make_filter_dep
 from app.cache import cached_list
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.lista_ei_kesta_seuraavia_torjunta_aineita import ListaEiKestaSeuraaviaTorjuntaAineita as Model  # lista_ei_kesta_seuraavia_torjunta_aineita: list does not tolerate the following pesticides
 from app.schemas.lista_ei_kesta_seuraavia_torjunta_aineita import ListaEiKestaSeuraaviaTorjuntaAineita as Schema, ListaEiKestaSeuraaviaTorjuntaAineitaPage as SchemaPage, ListaEiKestaSeuraaviaTorjuntaAineitaCreate as SchemaCreate
 
@@ -43,14 +43,14 @@ def read_one(id: int, db: Session = Depends(get_db)):  # id: id
     return item
 
 
-@router.post("/", response_model=Schema, status_code=201, dependencies=[Depends(get_current_user)])
+@router.post("/", response_model=Schema, status_code=201, dependencies=[Depends(require_staff)])
 async def create(payload: SchemaCreate, db: Session = Depends(get_db)):
     return await create_item(payload, db, Model)
 
-@router.put("/{id}", response_model=Schema, dependencies=[Depends(get_current_user)])
+@router.put("/{id}", response_model=Schema, dependencies=[Depends(require_staff)])
 async def update(id: int, payload: SchemaCreate, db: Session = Depends(get_db)):
     return await update_item(payload, db, Model, "id", id)
 
-@router.delete("/{id}", status_code=204, dependencies=[Depends(get_current_user)])
+@router.delete("/{id}", status_code=204, dependencies=[Depends(require_staff)])
 async def delete(id: int, db: Session = Depends(get_db)):
     return await delete_item(db, Model, "id", id)

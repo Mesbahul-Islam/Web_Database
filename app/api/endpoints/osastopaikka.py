@@ -7,7 +7,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.osastopaikka import Osastopaikka as Model  # osastopaikka: section_location
 from app.schemas.osastopaikka import Osastopaikka as Schema, OsastopaikkaCreate as SchemaCreate, OsastopaikkaPage as SchemaPage  # osastopaikka: section_location
@@ -58,19 +58,19 @@ def update_hankintatiedot_audit(db: Session, hankinta_id: int, current_user: Use
         db.add(hankinta)
 
 @router.post("/", response_model=Schema, status_code=201)
-async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("osastopaikka")
     update_hankintatiedot_audit(db, payload.hankintaID, current_user)
     return await create_item(payload, db, Model)
 
 @router.put("/{osaston_numero}", response_model=Schema)
-async def update_one(osaston_numero: int, payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_one(osaston_numero: int, payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("osastopaikka")
     update_hankintatiedot_audit(db, payload.hankintaID, current_user)
     return await update_item(payload, db, Model, "osaston_numero", osaston_numero)
 
 @router.delete("/{osaston_numero}", status_code=204)
-async def delete_one(osaston_numero: int, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def delete_one(osaston_numero: int, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("osastopaikka")
     # Need to find the record first to get the hankintaID
     record = db.query(Model).filter(Model.osaston_numero == osaston_numero).first()

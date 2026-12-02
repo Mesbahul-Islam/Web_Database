@@ -7,7 +7,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.ymparistoindikaattoriluonne import Ymparistoindikaattoriluonne as Model
 from app.schemas.ymparistoindikaattoriluonne import Ymparistoindikaattoriluonne as Schema, YmparistoindikaattoriluonnePage as SchemaPage, YmparistoindikaattoriluonneCreate as SchemaCreate
@@ -44,16 +44,16 @@ def read_one(taksonin_nro: str, db: Session = Depends(get_db)):  # taksonin_nro:
     return item
 
 @router.post("/", response_model=Schema, status_code=201)
-async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("ymparistoindikaattoriluonne")
     return await create_item(payload, db, Model)
 
 @router.put("/{id}", response_model=Schema)
-async def update_one(id: int, payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_one(id: int, payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("ymparistoindikaattoriluonne")
     return await update_item(payload, db, Model, "indikaattorin_nro", id)
 
 @router.delete("/{id}", status_code=204)
-async def delete_one(id: int, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def delete_one(id: int, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("ymparistoindikaattoriluonne")
     await delete_item(db, Model, "indikaattorin_nro", id)

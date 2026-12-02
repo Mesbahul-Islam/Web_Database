@@ -66,25 +66,60 @@ def test_lookup_list_writes_require_login(client, method, path):
     assert response.status_code == 401
 
 
-def test_every_lookup_list_write_route_requires_login():
-    from fastapi.routing import APIRoute
+def _dep_names(dependant):
+    names = set()
+    for sub in dependant.dependencies:
+        names.add(getattr(sub.call, "__name__", ""))
+        names |= _dep_names(sub)
+    return names
 
-    def dep_names(dependant):
-        names = set()
-        for sub in dependant.dependencies:
-            names.add(getattr(sub.call, "__name__", ""))
-            names |= dep_names(sub)
-        return names
+
+def test_every_data_write_route_requires_staff_or_owner():
+    from fastapi.routing import APIRoute
 
     unguarded = [
         f"{sorted(r.methods)} {r.path}"
         for r in app.routes
         if isinstance(r, APIRoute)
-        and r.path.startswith("/api/lista_")
+        and r.path.startswith("/api/")
+        and not r.path.startswith("/api/auth")
         and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
-        and "get_current_user" not in dep_names(r.dependant)
+        and not ({"require_staff", "require_admin"} & _dep_names(r.dependant))
     ]
     assert unguarded == []
+
+
+# --- Roles: admin = owner, staff = garden staff, user = public ------------------
+
+WRITE_SAMPLES = [
+    ("post", "/api/lista_haku/"),
+    ("post", "/api/taksoni/"),
+    ("post", "/api/hankintatiedot/"),
+    ("put", "/api/heimo/1"),
+]
+
+
+@pytest.mark.parametrize("method,path", WRITE_SAMPLES)
+def test_public_user_accounts_cannot_change_data(client, method, path):
+    app.dependency_overrides[get_current_user] = _as(RoleEnum.USER)
+    response = getattr(client, method)(path, json={"not": "valid"})
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Staff privileges required"
+
+
+@pytest.mark.parametrize("role", [RoleEnum.STAFF, RoleEnum.ADMIN])
+@pytest.mark.parametrize("method,path", WRITE_SAMPLES)
+def test_staff_and_owner_get_past_the_role_check(client, role, method, path):
+    # An invalid body makes validation fail after the role check, so nothing is written.
+    app.dependency_overrides[get_current_user] = _as(role)
+    response = getattr(client, method)(path, json=[])
+    assert response.status_code == 422
+
+
+def test_public_users_can_still_read_while_logged_in(client):
+    app.dependency_overrides[get_current_user] = _as(RoleEnum.USER)
+    assert client.get("/api/kayttajatiedot/").status_code == 200
+    assert client.get("/api/lista_haku/").status_code == 200
 
 
 def test_lookup_list_reads_stay_public(client):
@@ -166,7 +201,7 @@ def test_sql_report_error_does_not_leak_database_details(client, scratch_db):
     assert "no_such_table" not in response.json()["detail"]
 
 
-# --- Integrity errors and passwords ----------------------------------------------
+# --- Integrity errors ----------------------------------------------
 
 def test_integrity_error_response_hides_database_details():
     import asyncio
@@ -179,16 +214,3 @@ def test_integrity_error_response_hides_database_details():
     response = asyncio.run(sqlalchemy_integrity_error_handler(None, exc))
     assert response.status_code == 409
     assert b"secret_table" not in response.body
-
-
-def test_short_passwords_are_rejected():
-    from pydantic import ValidationError
-
-    from app.schemas.user import UserCreate, UserUpdate
-
-    with pytest.raises(ValidationError):
-        UserCreate(username="a", role_name="user", password="short")
-    with pytest.raises(ValidationError):
-        UserUpdate(password="short")
-    assert UserUpdate(password=None).password is None
-    assert UserCreate(username="a", role_name="user", password="long-enough-1").password

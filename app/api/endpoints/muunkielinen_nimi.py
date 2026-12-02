@@ -7,7 +7,7 @@ from app.api.query import apply_filters, make_filter_dep
 from app.api.crud import create_item, update_item, delete_item
 from app.cache import cached_list, invalidate_endpoint_cache
 from app.database import get_db
-from app.security.utils import get_current_user
+from app.security.utils import require_staff
 from app.models.user import User
 from app.models.muunkielinen_nimi import MuunkielinenNimi as Model  # muunkielinen_nimi: foreign_language_name
 from app.schemas.muunkielinen_nimi import MuunkielinenNimi as Schema, MuunkielinenNimiCreate as SchemaCreate, MuunkielinenNimiPage as SchemaPage  # muunkielinen_nimi: foreign_language_name
@@ -44,16 +44,16 @@ def read_one(taksonin_nro: str, db: Session = Depends(get_db)):  # taksonin_nro:
     return item
 
 @router.post("/", response_model=Schema, status_code=201)
-async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def create_one(payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("muunkielinen_nimi")
     return await create_item(payload, db, Model)
 
 @router.put("/{nimen_nro}", response_model=Schema)
-async def update_one(nimen_nro: int, payload: SchemaCreate, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def update_one(nimen_nro: int, payload: SchemaCreate, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("muunkielinen_nimi")
     return await update_item(payload, db, Model, "nimen_nro", nimen_nro)
 
 @router.delete("/{nimen_nro}", status_code=204)
-async def delete_one(nimen_nro: int, current_user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)):
+async def delete_one(nimen_nro: int, current_user: Annotated[User, Depends(require_staff)], db: Session = Depends(get_db)):
     invalidate_endpoint_cache("muunkielinen_nimi")
     await delete_item(db, Model, "nimen_nro", nimen_nro)
